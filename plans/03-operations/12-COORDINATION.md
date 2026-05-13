@@ -1,14 +1,14 @@
-# 12 — Cross-Team and Cross-Member Coordination
+# 12 — Cross-Team and Cross-worker Coordination
 
-By design, this system minimises coordination — teams have non-overlapping `owner-files`, Members within a run have non-overlapping `scope.write`. Most of the time no agent is touching what another agent is touching, and no coordination is needed. The packager rejects teams whose `owner-files` overlap with any registered team; the Lead rejects parallel Member plans with overlapping write scopes.
+By design, this system minimises coordination — teams have non-overlapping `owner-files`, workers within a run have non-overlapping `scope.write`. Most of the time no agent is touching what another agent is touching, and no coordination is needed. The Hiring assembler rejects teams whose `owner-files` overlap with any registered team; the Lead rejects parallel worker plans with overlapping write scopes.
 
-The remaining problem is the **edge case**: a task that legitimately spans a boundary. A refactor that touches both a backend module and the frontend bundle. A bug fix that requires changes in two teams' territories. A Member that needs a file inside another Member's scope as read-input.
+The remaining problem is the **edge case**: a task that legitimately spans a boundary. A refactor that touches both a backend module and the frontend bundle. A bug fix that requires changes in two teams' territories. A worker that needs a file inside another worker's scope as read-input.
 
 For those, we have a presence channel. Lightweight, file-backed with a unix-socket fast-path, default-on, no extra setup.
 
 ## What coordination must answer
 
-1. **"Is anyone else working on this file right now?"** — Member-level check before write.
+1. **"Is anyone else working on this file right now?"** — worker-level check before write.
 2. **"Is another team's run in flight that overlaps mine?"** — Team-level check before spawn.
 3. **"I need a file in another team's territory, what's the handoff?"** — Cross-team handoff request.
 4. **"Two teams need to land changes together."** — Joint-run sequencing.
@@ -33,26 +33,26 @@ A single global directory acts as the source of truth for "what is currently bei
 ```json
 {
   "claim_id": "<uuid>",
-  "team": "vici-onboarding",
+  "team": "<team-a>",
   "runId": "<runId>",
-  "member": "schema-validator",
-  "scope_write": ["src/types/forms/vici.ts"],
-  "scope_read": ["src/server/vici/**"],
-  "started_at": "2026-05-12T14:08:31.452Z",
+  "role": "<role-name>",
+  "scope_write": ["src/<area>/**"],
+  "scope_read": ["src/<other-area>/**"],
+  "started_at": "2026-05-13T14:08:31.452Z",
   "ttl_seconds": 1800,
   "pid": 31415,
   "status": "active"
 }
 ```
 
-Claims have a TTL (default 30 minutes). A crashed Member's claim expires automatically and is GC'd by the next Lead startup. No leader-election complexity, no heartbeat protocol.
+Claims have a TTL (default 30 minutes). A crashed worker's claim expires automatically and is GC'd by the next Lead startup. No leader-election complexity, no heartbeat protocol.
 
 ### Claim lifecycle
 
-1. **At Member spawn**, the team-lead extension writes a claim file with the Member's `scope.write` and `scope.read`. Notifies via socket.
-2. **Other team-lead extensions subscribed to the socket** receive the notification and check their own in-flight Members for scope conflicts.
-3. **At Member delivery**, the claim file is moved to `~/.pi/agent/presence/claims/.done/` and the socket emits a release event.
-4. **At Member crash**, the file remains until TTL expires; on next claim attempt that overlaps the orphaned scope, the new Lead inspects PID liveness via `kill -0` and reaps if dead.
+1. **At worker spawn**, the team-lead extension writes a claim file with the worker's `scope.write` and `scope.read`. Notifies via socket.
+2. **Other team-lead extensions subscribed to the socket** receive the notification and check their own in-flight workers for scope conflicts.
+3. **At worker delivery**, the claim file is moved to `~/.pi/agent/presence/claims/.done/` and the socket emits a release event.
+4. **At worker crash**, the file remains until TTL expires; on next claim attempt that overlaps the orphaned scope, the new Lead inspects PID liveness via `kill -0` and reaps if dead.
 
 ### The socket protocol
 
@@ -63,7 +63,7 @@ Claims have a TTL (default 30 minutes). A crashed Member's claim expires automat
 {"kind": "query_reply", "claim_id": "...", "matches": [<claim-summaries>]}
 ```
 
-A Lead about to spawn a Member calls `query` with the planned `scope.write`. Replies arrive via a per-process reply socket. The Lead either:
+A Lead about to spawn a worker calls `query` with the planned `scope.write`. Replies arrive via a per-process reply socket. The Lead either:
 
 - Sees no overlap → proceeds with the spawn.
 - Sees an overlap → either waits (file-watch the overlapping claim until released), serializes after, or escalates to L1 if the overlapping claim is in another team and a handoff is required.
@@ -76,14 +76,14 @@ Inside a single run, the team needs faster + simpler coordination than the cross
 
 Two concerns split:
 
-**(a) Conflict prevention — code only, zero agent tokens.** At Member spawn the team-lead extension reserves the Member's `scope.write` paths. Overlap with another active Member → spawn blocked, Lead reschedules. Wrapper tools refuse any write outside scope (10-SCOPE-ENFORCEMENT, 5 layers). Members literally cannot collide.
+**(a) Conflict prevention — code only, zero agent tokens.** At worker spawn the team-lead extension reserves the worker's `scope.write` paths. Overlap with another active worker → spawn blocked, Lead reschedules. Wrapper tools refuse any write outside scope (10-SCOPE-ENFORCEMENT, 5 layers). workers literally cannot collide.
 
-**(b) Real-time info sharing between Members — agents call thin tools, code handles routing.**
+**(b) Real-time info sharing between workers — agents call thin tools, code handles routing.**
 
 - **`runs/<runId>/coord.sock`** — unix socket. Code-only. Carries message delivery notifications. Agents never touch the socket directly.
 - **`runs/<runId>/messages/<seq>-<from>-<to>.md`** — durable message content. File is truth; socket is notification.
-- **`send_message(to, body)`** — Member tool. Extension writes the `.md` file and emits the socket event. Recipient's pi session gets injected `[msg from <role>]: <body>` on its next turn.
-- **`runs/<runId>/status.md`** — code-written state table. **Team-lead extension is the writer, not the scribe** (no LLM cost). Members call `submit_status(state)` which the extension routes into the file.
+- **`send_message(to, body)`** — worker tool. Extension writes the `.md` file and emits the socket event. Recipient's pi session gets injected `[msg from <role>]: <body>` on its next turn.
+- **`runs/<runId>/status.md`** — code-written state table. **Team-lead extension is the writer, not the scribe** (no LLM cost). workers call `submit_status(state)` which the extension routes into the file.
 
 Status file format (table by member row, code-written):
 
@@ -97,12 +97,12 @@ Status file format (table by member row, code-written):
 
 State enum: `claimed` (at spawn) → `in-progress` (after first tool call) → `done` / `failed`. Lead does not poll. Extension file-watches `status.md`; when every row ∈ `{done, failed}`, fires `run_complete` to Lead. Socket lost → file polling fallback; no work lost.
 
-## Question 1 — Member-level "is anyone else working on this file?"
+## Question 1 — worker-level "is anyone else working on this file?"
 
 The team-lead extension's `spawn_member` wraps the claim protocol:
 
 ```ts
-async function spawnMember(role, assignment, injectedKnowledge) {
+async function spawnworker(role, assignment, injectedKnowledge) {
   const overlap = await presence.query({
     write: assignment.scope.write,
     read: assignment.scope.read,
@@ -135,36 +135,36 @@ async function spawnMember(role, assignment, injectedKnowledge) {
   });
 
   try {
-    return await actuallySpawnMemberSubprocess(role, assignment, injectedKnowledge);
+    return await actuallySpawnworkerSubprocess(role, assignment, injectedKnowledge);
   } finally {
     await presence.release(claimId);
   }
 }
 ```
 
-The wrapping happens at the Lead level, not the Member level. The Member doesn't know about claims — its scope is enforced by the wrappers in [`10-SCOPE-ENFORCEMENT.md`](./10-SCOPE-ENFORCEMENT.md), and the claim layer prevents two Members ever being granted write access to overlapping scopes simultaneously.
+The wrapping happens at the Lead level, not the worker level. The worker doesn't know about claims — its scope is enforced by the wrappers in [`10-SCOPE-ENFORCEMENT.md`](../02-runtime/10-SCOPE-ENFORCEMENT.md), and the claim layer prevents two workers ever being granted write access to overlapping scopes simultaneously.
 
 ## Question 2 — Team-level run-in-flight check
 
-When L1 dispatches to a team, the team-orchestrator extension first checks presence:
+When L1 dispatches to a team, the team-orchestrator skill first checks presence:
 
 ```ts
-async function dispatch(team, task) {
+async function dispatch(team, briefing) {
   const teamFile = path.join(presenceDir, "teams", `${team}.json`);
   if (await fs.exists(teamFile)) {
     const existing = JSON.parse(await fs.readFile(teamFile));
     if (existing.status === "active") {
-      // Team is already running. Queue the new task.
-      return queueInTeamInbox(team, task);
+      // Team is already running. Queue the new task to disk.
+      return queueForTeam(team, briefing);
     }
   }
-  // proceed with normal dispatch
+  // proceed with normal spawn_team_lead
 }
 ```
 
-Effect: a single team processes one run at a time. Queue depth is unlimited; tasks land in `inbox/` and the team Lead picks the next one when the current run delivers. Simpler than concurrent runs per team; eliminates intra-team claim contention.
+Queued tasks land in `<teamDir>/state/queued/<runId>.md`. When the current run delivers, the orchestrator skill picks the oldest queued file and spawns the next Lead with that brief. Single team processes one run at a time; eliminates intra-team claim contention.
 
-If a user explicitly wants two parallel runs of the same team (e.g. two unrelated changes that happen to be in the same domain), they invoke `dispatch_team_parallel` which spawns a second Lead with a separate `runId` and accepts the risk; the per-Member claim layer still prevents file conflicts.
+If a user explicitly wants two parallel runs of the same team (e.g. two unrelated changes that happen to be in the same domain), they invoke `spawn_team_lead_parallel` which spawns a second Lead with a separate `runId` and accepts the risk; the per-worker claim layer still prevents file conflicts.
 
 ## Question 3 — Cross-team handoff
 
@@ -172,13 +172,13 @@ A team needs a file outside its `owner-files`. Two patterns:
 
 ### 3a. Read-only borrow
 
-Member's `scope.read` includes a path inside another team's territory. Allowed always — reads do not conflict and do not need a claim. The claim file records the read scope only for observability; no enforcement.
+worker's `scope.read` includes a path inside another team's territory. Allowed always — reads do not conflict and do not need a claim. The claim file records the read scope only for observability; no enforcement.
 
-Example: the `vici-onboarding` team's `schema-validator` needs to read `src/lib/validate-uniqueness.ts` (owned by `validation` team) as reference. No handoff required.
+Example: a `<team-a>` worker needs to read `src/lib/<some-helper>.ts` (owned by another team) as reference. No handoff required.
 
 ### 3b. Write handoff
 
-Member's task requires writing to a path inside another team's `owner-files`. Not allowed by Layer 3 (path scope wrapper) regardless of claim state. Member returns `confidence: PARTIAL` with `reason: requires_cross_team_handoff` and `target_team: <other>`. The Lead's DELIVER bubbles this to L1.
+worker's task requires writing to a path inside another team's `owner-files`. Not allowed by Layer 3 (path scope wrapper) regardless of claim state. worker returns `confidence: PARTIAL` with `reason: requires_cross_team_handoff` and `target_team: <other>`. The Lead's DELIVER bubbles this to L1.
 
 The Orchestrator sees the handoff request and either:
 
@@ -194,14 +194,14 @@ For tasks that genuinely require coordinated changes across two teams' territori
 ```ts
 // L1 tool
 dispatch_joint([
-  { team: "vici-onboarding", task: <task-a> },
-  { team: "wiw-onboarding", task: <task-b> },
+  { team: "<team-a>", task: <task-a> },
+  { team: "<team-b>", task: <task-b> },
 ], coordination: "sequential" | "parallel-then-merge");
 ```
 
 `sequential`: teams run in declared order, each sees the prior's deliverable as input. Simple.
 
-`parallel-then-merge`: both teams run in parallel against separate worktrees (mandatory in joint runs). After both deliver, a Hiring-Team-supplied `merger` Member composes the diffs and verifies no conflict. If conflict, joint run returns `FAILED`; user resolves.
+`parallel-then-merge`: both teams run in parallel against separate worktrees (mandatory in joint runs). After both deliver, a Hiring-Team-supplied `merger` worker composes the diffs and verifies no conflict. If conflict, joint run returns `FAILED`; user resolves.
 
 Joint runs are heavy. Default to dispatching to one team and using the cross-team-handoff pattern. Reach for joint runs only when the two changes must land atomically.
 
@@ -209,7 +209,7 @@ Joint runs are heavy. Default to dispatching to one team and using the cross-tea
 
 The system works fine if every team has perfectly non-overlapping `owner-files` and every run is single-team. In that mode, the presence channel is observability-only — it logs what's happening but never blocks anything. The mechanisms above are insurance for edge cases.
 
-The packager's job is to keep teams cleanly partitioned so this insurance rarely fires. Cross-team handoffs and joint runs that fire frequently are a signal to redesign team boundaries — escalate to the Hiring Team scribe, which adds it to `_hiring/knowledge/anti-patterns.md`.
+The Hiring assembler's job is to keep teams cleanly partitioned so this insurance rarely fires. Cross-team handoffs and joint runs that fire frequently are a signal to redesign team boundaries — surfaced via the Hiring scribe in `cross_team_scan` mode (post-MVP), which adds the pattern to `_hiring/knowledge/anti-patterns.md`.
 
 ## Observability
 
@@ -234,7 +234,7 @@ A future debug TUI can subscribe to the presence socket directly for live spans,
 | Failure | Behaviour |
 |---------|-----------|
 | Socket file missing | Leads scan `claims/` directly each spawn; correctness preserved, latency higher |
-| Claim file orphaned (Member crash) | Next Lead detects via `kill -0 <pid>` failing; reaps after TTL or aggressively if scope conflict |
+| Claim file orphaned (worker crash) | Next Lead detects via `kill -0 <pid>` failing; reaps after TTL or aggressively if scope conflict |
 | Two Leads claim same scope in race | TOCTOU: both call `query`, both see no overlap, both write claim. Resolution: claim write is `O_EXCL` create against a path that includes `scope_write[0]` hash; second writer fails and retries |
 | Claims dir wiped manually | Leads recreate on next spawn; in-flight runs unaffected; observability gap until next claim |
 | Presence dir on different filesystem from team dirs | Claim TTL still works; no functional impact |

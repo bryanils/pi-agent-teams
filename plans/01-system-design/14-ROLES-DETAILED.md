@@ -152,7 +152,7 @@ A real engineering team this size would be 6–10 people. Our agent equivalent i
 Each variant is just a `members/<variant>.md` file with a tight role prompt. The variant set is per-team; not every team needs every variant.
 
 **Writes.**
-- Source files inside `assignment.scope.write` (enforced by wrappers; see [`10-SCOPE-ENFORCEMENT.md`](./10-SCOPE-ENFORCEMENT.md)).
+- Source files inside `assignment.scope.write` (enforced by wrappers; see [`10-SCOPE-ENFORCEMENT.md`](../02-runtime/10-SCOPE-ENFORCEMENT.md)).
 - Its own `knowledge/per-role/<own-role>.md` — append-only, single-writer (= itself).
 
 **Reads.**

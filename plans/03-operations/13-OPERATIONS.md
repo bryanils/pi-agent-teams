@@ -25,7 +25,7 @@ Any run where the retro contains a SCOPE_VIOLATION, FAILED CONFIDENCE, or a dama
 
 ### Knowledge files are never GC'd
 
-Only `runs/` is subject to retention. `knowledge/*.md` is the team's accumulated brain and lives forever (rotated, never deleted — see [`04-SELF-IMPROVEMENT.md`](./04-SELF-IMPROVEMENT.md)).
+Only `runs/` is subject to retention. `knowledge/*.md` is the team's accumulated brain and lives forever (rotated, never deleted — see [`04-SELF-IMPROVEMENT.md`](../01-system-design/04-SELF-IMPROVEMENT.md)).
 
 ## 2. Registry growth bounds
 
@@ -82,8 +82,8 @@ Daily rollup (run by Orchestrator startup): summarise per-team daily metrics int
 
 ```json
 {
-  "team": "vici-onboarding",
-  "date": "2026-05-12",
+  "team": "<team-name>",
+  "date": "2026-05-13",
   "runs": 7,
   "confidence_distribution": { "PERFECT": 4, "VERIFIED": 2, "PARTIAL": 1, "FAILED": 0 },
   "scope_violations": 0,
@@ -128,37 +128,40 @@ The Lead may abort its own run by calling its `abort_run(reason)` tool. Same cle
 
 ## 5. Token budget enforcement
 
-Tasks carry `constraints.max_token_budget` in `task.json`. Today it's documented; nothing enforces it.
+Tasks carry `constraints.max_token_budget` in `task.md` frontmatter. Today it's documented; nothing enforces it.
 
 ### Mechanism
 
-Pi's RPC mode emits per-turn `usage` data in `session_stats` events. The team-lead extension subscribes:
+Pi exposes per-message usage data in assistant message events and supports `get_session_stats` RPC polling. The team-lead extension polls between turns (or, if Pi exposes a stream event with usage in its payload, subscribes to that — verify against current Pi API before coding):
 
 ```ts
 let runTokenSpend = 0;
 
-pi.on("session_stats", (event) => {
-  runTokenSpend += event.delta_tokens;
+async function checkBudget() {
+  const stats = await pi.rpc("get_session_stats");
+  runTokenSpend = stats.totalTokens;
   if (runTokenSpend > task.constraints.max_token_budget * 0.9) {
     notify(ctx, "Approaching token budget", "warn");
   }
   if (runTokenSpend > task.constraints.max_token_budget) {
     abortRun({ reason: "token_budget_exceeded", spent: runTokenSpend });
   }
-});
+}
+
+pi.on("turn_end", checkBudget);
 ```
 
-Members also report their own `tokens_used` in DELIVER. Lead accumulates and gates.
+Workers also report their own `tokens_used` in their delivery envelope. Lead accumulates and gates.
 
-### Per-Member sub-budget
+### Per-worker sub-budget
 
-A Member may carry `max_token_budget` in its assignment. Lead's wrapper for `spawn_member` enforces by killing the subprocess when the Member's reported usage exceeds. Useful for capping runaway Members without aborting the whole run.
+A worker's assignment may carry `max_token_budget`. The Lead's wrapper for `spawn_worker` enforces by killing the subprocess when the worker's polled usage exceeds. Useful for capping runaway workers without aborting the whole run.
 
 ### What happens at exhaustion
 
 - Run aborts (see §4 path).
-- DELIVER has `confidence: FAILED, reason: token_budget_exceeded` with `spent` and `budget` fields.
-- Retro captures it; scribe (cross_team_scan) flags repeat offenders for re-design.
+- The outbox envelope has `confidence: FAILED, reason: token_budget_exceeded` with `spent` and `budget` fields.
+- Retro captures it; the Hiring scribe (cross_team_scan, post-MVP) flags repeat offenders for re-design.
 
 ## 6. Schema migration
 
@@ -190,7 +193,7 @@ export default function migrate(team: TeamV1_0): TeamV1_1 {
 }
 ```
 
-Run by the Hiring Team's `packager` when re-registering a team after a schema bump. Migrations are forward-only; no downgrade path. Each migration must be reviewed by the user before applying (gated by `schema.evolve` from [`05-HIRING-TEAM.md`](./05-HIRING-TEAM.md#human-approval-gates)).
+Run by the Hiring Team's `assembler` when re-validating a team after a schema bump. Migrations are forward-only; no downgrade path. Each migration must be reviewed by the user before applying (gated by `schema.evolve` from [`05-HIRING-TEAM.md`](../01-system-design/05-HIRING-TEAM.md#human-approval-gates)).
 
 ### Bulk migration
 
@@ -198,40 +201,41 @@ Run by the Hiring Team's `packager` when re-registering a team after a schema bu
 
 ## 7. Model selection rationale
 
-The earlier docs hand-wave "opus for Lead, haiku for Member". Concrete policy:
+No model IDs are hardcoded anywhere in the design docs. At team creation, the user picks one of Pi's available models per agent via the extension UI; selections land in `team.yaml`. Post-creation, a `team-config <team-name>` command reopens the picker.
 
-### Per-role defaults
+### Per-role tier heuristic (used by the picker as a hint, not a hard rule)
 
-| Role | Default model | Default thinking | Why |
-|------|---------------|------------------|-----|
-| L1 Orchestrator | `sonnet` | `low` | Routing; cheap, fast |
-| L2 Team Lead | `opus` | `high` | Planning + review; correctness matters; multi-turn |
-| L3 worker (read-only) | `haiku` | `medium` | Analysis tasks, narrow scope |
-| L3 worker (write, narrow) | `sonnet` | `medium` | Most writers; balance |
-| L3 worker (write, broad) | `opus` | `high` | Big refactors; correctness matters |
-| L3 scribe | `haiku` | `off` | Deterministic file writes from structured payloads; no reasoning |
-| L3 Verifier | `haiku` | `medium` | Independent read-only review |
-| Hiring spec-writer | `opus` | `high` | Most consequential output in the system |
-| Hiring simulator | `sonnet` | `medium` | Many calls; cost matters |
-| Hiring scribe (cross_team_scan) | `sonnet` | `medium` | Pattern matching across files |
+| Role | Suggested tier | Suggested thinking | Why |
+|------|----------------|--------------------|-----|
+| L1 Orchestrator | runs on the main Pi session's model; no separate pick | n/a | Routing; lives in user's session |
+| L2 Team Lead | largest available | high | Planning + assignment-writing; correctness matters; multi-turn |
+| L3 worker (read-only) | smallest | medium | Analysis tasks, narrow scope |
+| L3 worker (write, narrow) | medium | medium | Most writers; balance |
+| L3 worker (write, broad) | largest | high | Big refactors; correctness matters |
+| L3 scribe | smallest | off | Deterministic file writes from structured payloads; no reasoning |
+| L3 Verifier | smallest | medium | Independent read-only review |
+| Hiring spec-writer | largest | high | Most consequential output in the system |
+| Hiring scribe (cross_team_scan, post-MVP) | medium | medium | Pattern matching across files |
+
+The picker UI may display these as defaults but the user is free to deviate.
 
 ### Override rules
 
-`team.yaml` can override per-role. Hiring spec-writer should rarely accept an override that downgrades a Lead to a smaller model — that's an anti-pattern.
+The user is always free to override per role via the extension UI or by editing `team.yaml` directly. The Hiring assembler logs a warning (not a refusal) if a Lead role is configured with a strictly smaller tier than any of its workers — that combination is an anti-pattern.
 
 ### Cost dashboard
 
-The daily telemetry rollup includes `cost_estimate_usd` per team per day, computed from token counts × current provider rates. Surfaced in `pi-teams watch` and in `/teams cost` slash command in the Orchestrator session.
+The daily telemetry rollup includes `cost_estimate_usd` per team per day, computed from token counts × current provider rates configured in `_config.yaml`. Surfaced in `pi-teams watch` and in `/teams cost` slash command in the Orchestrator session.
 
 ## 8. Verifier cost honesty
 
-The Verifier sibling pattern doubles LLM round-trips for the verified Member. For every Member turn, the Verifier also runs a turn. Concrete:
+The Verifier sibling pattern doubles LLM round-trips for the verified worker. For every worker turn, the Verifier also runs a turn. The exact cost ratio depends on which model tier the user picks for each role, but the shape is:
 
-| Mode | Approx token spend per verified Member |
-|------|----------------------------------------|
-| No verify | 1× Member tokens |
-| Verify on (haiku verifier) | 1× Member tokens + 0.3× Verifier tokens (haiku is cheap) |
-| Verify on (sonnet verifier) | 1× Member tokens + 0.6× Verifier tokens |
+| Mode | Approx token spend per verified worker |
+|------|-----------------------------------------|
+| No verify | 1× worker tokens |
+| Verify on (small-tier verifier) | 1× worker tokens + ~0.3× Verifier tokens |
+| Verify on (medium-tier verifier) | 1× worker tokens + ~0.6× Verifier tokens |
 
 Use Verifier on roles where the cost is justified:
 
@@ -240,7 +244,7 @@ Use Verifier on roles where the cost is justified:
 - Roles with broad scope.
 - High-stakes runs (e.g. migrations, schema edits).
 
-Turn off when the Member has stabilised (5 consecutive PERFECT or VERIFIED). Track per-role via telemetry; the scribe (cross_team_scan) proposes turning verify on/off based on confidence trend.
+Turn off when the worker has stabilised (5 consecutive PERFECT or VERIFIED). Track per-role via telemetry; the Hiring scribe (cross_team_scan, post-MVP) proposes turning verify on/off based on confidence trend.
 
 ### Per-task verify override
 
@@ -266,10 +270,10 @@ flavour: read_only
 
 Effect:
 
-- No Member may have `edit`, `write`, or `bash` in tool allowlist.
+- No worker may have `edit`, `write`, or `bash` in its tool allowlist.
 - `scope.write` is rejected at validation; only `scope.read` is enforced.
 - No worktree needed; `isolation: none` is universal.
-- Deliverable is the Lead's RESULT body, not filesystem changes. `files_changed` is always empty.
+- Deliverable is the Lead's outbox body, not filesystem changes. `files_changed` is always empty.
 - No `damage-control-rules.yaml` required.
 
 Common read-only flavours:
@@ -278,44 +282,44 @@ Common read-only flavours:
 - `explainer` teams (codebase Q&A)
 - `planner` teams (produce a plan document but don't execute)
 
-The Hiring Team must support both flavours. The spec-writer's template handles both; the packager skips the worktree/write-scope checks for read-only teams.
+The Hiring Team must support both flavours. The spec-writer's template handles both; the assembler skips the worktree/write-scope checks for read-only teams.
 
 ## 10. Prompt integrity
 
-`lead.md` and `members/*.md` are plain markdown. Anyone with write access to the team dir controls Lead behavior. For multi-user setups or shared machines, this is a real attack surface.
+`agents/<role>/system-prompt.md` files are plain markdown. Anyone with write access to the team dir controls agent behavior. For multi-user setups or shared machines, this is a real attack surface.
 
 ### Hash recording
 
-At team install, the packager records sha256 of every prompt file in `state/version.json`:
+At team creation, the assembler records sha256 of every `system-prompt.md` in `state/version.json`:
 
 ```json
 {
-  "team": "vici-onboarding",
-  "version": "0.4.2",
-  "installed_at": "...",
+  "team": "<team-name>",
+  "version": "0.1.0",
+  "created_at": "...",
   "prompt_hashes": {
-    "lead.md": "sha256:abc...",
-    "members/schema-validator.md": "sha256:def..."
+    "agents/lead/system-prompt.md": "sha256:abc...",
+    "agents/<role-a>/system-prompt.md": "sha256:def..."
   }
 }
 ```
 
 ### Startup verification
 
-Lead extension at startup computes hashes against the recorded values. Mismatch → halt with:
+The team-lead extension at startup computes hashes against the recorded values. Mismatch → halt with:
 
 ```
-PROMPT TAMPERED: lead.md hash mismatch.
+PROMPT TAMPERED: agents/lead/system-prompt.md hash mismatch.
 Recorded: sha256:abc...
 Current:  sha256:zzz...
-This team's prompts have changed since install. Re-install via packager to acknowledge.
+This team's prompts have changed since creation. Re-validate via assembler to acknowledge.
 ```
 
-User can then re-run packager (which re-records hashes after the user reviews diffs), or restore from backup.
+User can then re-run the assembler (which re-records hashes after the user reviews diffs), or restore from backup.
 
 ### Knowledge files are NOT hashed
 
-Knowledge files mutate constantly (lessons, domain-map). Hashing them would defeat the self-improvement loop. The trust model: prompts are stable, knowledge is mutable. If a malicious actor wants to influence Lead behavior, they have to go through scribe — which is itself a Member subject to all the same enforcement.
+`knowledge/*.md` files mutate constantly (lessons, domain-map, etc). Hashing them would defeat the self-improvement loop. The trust model: `agents/<role>/system-prompt.md` is stable; `agents/<role>/notes.md` and `knowledge/*.md` are mutable. If a malicious actor wants to influence Lead behavior, they have to go through the scribe — which is itself an agent subject to all the same enforcement (no `edit` on source, scoped writes to its own files).
 
 ## Summary
 

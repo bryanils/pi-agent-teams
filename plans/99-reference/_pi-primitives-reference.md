@@ -15,14 +15,23 @@ Pi Coding Agent (`@earendil-works/pi-coding-agent`, repo `github.com/earendil-wo
 - Skills: `~/.pi/agent/skills/` — SKILL.md + frontmatter; user-invokable via `/skill:name`
 - Package fields: `pi.extensions`, `pi.skills`, `pi.prompts`, `pi.themes` in `package.json`
 
-## CLI
+## CLI (verified against live `/home/bryan/.pi/agent/extensions/agent-teams/index.ts`)
 
-- `pi -e <ext>` — load extension
+- `pi -e <ext-dir>` — load extension
 - `pi --mode rpc` — JSON-RPC over stdin/stdout
 - `pi --mode json` — event stream
-- `pi --system-prompt <file>` — sets system prompt (NOT `--prompt-template`, which is something else)
-- `pi --skill <name>` — append skill (NOT always-on full text; need append-system-prompt for Tier-2)
-- `pi --no-tools` — probably disables extension tools too (needs integration test)
+- `pi -p <prompt>` — one-shot prompt mode
+- `pi --system-prompt <text>` — inline system prompt (read file contents and pass as string)
+- `pi --skill <path>` — register skill by path; name + description in startup context, full text loaded on-demand
+- `pi --tools <csv>` — comma-separated allowlist of tool names (works with extension-registered wrappers)
+- `pi --no-builtin-tools` — disables Pi's native read/edit/bash etc.; extension wrappers still available via `--tools`
+- `pi --no-context-files` — skip auto-loaded CLAUDE.md / SYSTEM.md / AGENTS.md
+- `pi --no-extensions` — skip auto-loaded extensions (load explicit `-e` only)
+- `pi --no-skills` — skip auto-loaded skills (load explicit `--skill` only)
+- `pi --no-prompt-templates` — skip auto-loaded prompt templates
+- `pi --session-dir <path>` — store session data in that dir
+- `pi --model <id>` — pick model
+- `pi --thinking <level>` — off|minimal|low|medium|high|xhigh
 
 ## RPC commands
 
