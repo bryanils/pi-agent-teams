@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//home/bryan/.pi/agent/teams/_hiring/agents/**)",
+      "Read(//home/bryan/.pi/agent/teams/_hiring/agents/spec-writer/**)",
+      "Read(//home/bryan/.pi/agent/teams/**)",
+      "Read(//home/bryan/.pi/agent/teams/_hiring/**)",
+      "Read(//home/bryan/.pi/agent/extensions/agent-teams-ui/**)"
+    ]
+  }
+}

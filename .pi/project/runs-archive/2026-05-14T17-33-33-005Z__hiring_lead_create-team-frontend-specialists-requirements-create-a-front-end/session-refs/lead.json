@@ -1,0 +1,14 @@
+{
+  "kind": "agent-team-session-ref",
+  "runId": "2026-05-14T17-33-33-005Z__hiring_lead_create-team-frontend-specialists-requirements-create-a-front-end",
+  "team": "_hiring",
+  "agent": "lead",
+  "roleLayer": "lead",
+  "mode": "create_team_plan",
+  "projectCwd": "/mnt/c/Users/Bryan/Documents/pi-agent-teams",
+  "runDir": "/mnt/c/Users/Bryan/Documents/pi-agent-teams/.pi/project/runs/2026-05-14T17-33-33-005Z__hiring_lead_create-team-frontend-specialists-requirements-create-a-front-end",
+  "assignmentPath": "/mnt/c/Users/Bryan/Documents/pi-agent-teams/.pi/project/runs/2026-05-14T17-33-33-005Z__hiring_lead_create-team-frontend-specialists-requirements-create-a-front-end/agents/lead/assignment.json",
+  "sessionFile": "/home/bryan/.pi/agent/sessions/--mnt-c-Users-Bryan-Documents-pi-agent-teams--/2026-05-14T17-33-37-598Z_019e278d-13bd-776c-90e6-dec3842df2e1.jsonl",
+  "cwd": "/mnt/c/Users/Bryan/Documents/pi-agent-teams",
+  "startedAt": "2026-05-14T17:33:38.006Z"
+}
