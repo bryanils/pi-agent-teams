@@ -62,9 +62,12 @@ tmp/
 
 # Pi runtime artifacts (this repo is design only — runtime lives at ~/.pi/agent/)
 runs/
+runs-archive/
 presence/
 outbox/
 inbox/
 active-members/
+feed.jsonl
+feed-archive/
 session.jsonl
 *.session.json
